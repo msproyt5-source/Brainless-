@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Universal AI Terminal</title>
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+  body {
+    background: black;
+    font-family: "Courier New", monospace;
+  }
+
+  .neon {
+    text-shadow: 0 0 5px #00ff88, 0 0 10px #00ff88;
+  }
+
+  .terminal-box {
+    border: 1px solid #00ff88;
+    box-shadow: 0 0 10px #00ff88;
+  }
+
+  .scanlines::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0,255,136,0.05),
+      rgba(0,255,136,0.05) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    pointer-events: none;
+  }
+</style>
+</head>
+
+<body class="h-screen flex text-green-400 relative scanlines">
+
+<!-- Sidebar -->
+<aside class="w-64 terminal-box flex flex-col p-3">
+  <div class="mb-4 neon font-bold">[ SESSIONS ]</div>
+  <div id="chatHistory" class="flex-1 overflow-y-auto text-sm space-y-2"></div>
+  <button id="newChatBtn"
+    class="mt-3 border border-green-400 p-2 hover:bg-green-400 hover:text-black transition">
+    + NEW SESSION
+  </button>
+  <button id="settingsBtn"
+    class="mt-2 border border-green-400 p-2 hover:bg-green-400 hover:text-black transition">
+    CONFIG
+  </button>
+</aside>
+
+<!-- Main -->
+<main class="flex-1 flex flex-col p-4">
+
+  <div class="neon mb-2">Universal AI Terminal v1.0</div>
+
+  <!-- Chat -->
+  <div id="chatContainer"
+    class="flex-1 overflow-y-auto space-y-3 terminal-box p-3 mb-3"></div>
+
+  <!-- Input -->
+  <div class="flex terminal-box p-2">
+    <span class="mr-2 neon">$</span>
+    <textarea id="userInput"
+      rows="1"
+      class="flex-1 bg-black outline-none resize-none text-green-400"
+      placeholder="Type command..."></textarea>
+    <button id="sendBtn"
+      class="ml-2 border border-green-400 px-4 hover:bg-green-400 hover:text-black transition">
+      EXEC
+    </button>
+  </div>
+
+</main>
+
+<!-- Settings Modal -->
+<div id="settingsModal"
+  class="hidden fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center">
+
+  <div class="terminal-box p-6 w-96">
+    <div class="neon mb-4">[ SYSTEM CONFIG ]</div>
+
+    <label class="text-sm">OpenRouter API Key</label>
+    <input id="apiKeyInput" type="password"
+      class="w-full bg-black border border-green-400 p-2 mb-3" />
+
+    <label class="text-sm">Model Name</label>
+    <input id="modelInput" type="text"
+      class="w-full bg-black border border-green-400 p-2 mb-4"
+      placeholder="openai/gpt-4o-mini" />
+
+    <div class="flex justify-end space-x-2">
+      <button id="closeSettings"
+        class="border border-green-400 px-3 py-1 hover:bg-green-400 hover:text-black">
+        CANCEL
+      </button>
+      <button id="saveSettings"
+        class="border border-green-400 px-3 py-1 hover:bg-green-400 hover:text-black">
+        SAVE
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const chatContainer = document.getElementById("chatContainer");
+const userInput = document.getElementById("userInput");
+const sendBtn = document.getElementById("sendBtn");
+const chatHistoryDiv = document.getElementById("chatHistory");
+const newChatBtn = document.getElementById("newChatBtn");
+
+const settingsModal = document.getElementById("settingsModal");
+const settingsBtn = document.getElementById("settingsBtn");
+const closeSettings = document.getElementById("closeSettings");
+const saveSettings = document.getElementById("saveSettings");
+const apiKeyInput = document.getElementById("apiKeyInput");
+const modelInput = document.getElementById("modelInput");
+
+let chats = JSON.parse(localStorage.getItem("chats") || "[]");
+let currentChatId = null;
+
+let apiKey = localStorage.getItem("apiKey") || "";
+let modelName = localStorage.getItem("modelName") || "openai/gpt-4o-mini";
+
+apiKeyInput.value = apiKey;
+modelInput.value = modelName;
+
+function saveLocal() {
+  localStorage.setItem("chats", JSON.stringify(chats));
+}
+
+function renderHistory() {
+  chatHistoryDiv.innerHTML = "";
+  chats.forEach(chat => {
+    const btn = document.createElement("div");
+    btn.textContent = "> " + (chat.title || "session");
+    btn.className = "cursor-pointer hover:text-white";
+    btn.onclick = () => loadChat(chat.id);
+    chatHistoryDiv.appendChild(btn);
+  });
+}
+
+function loadChat(id) {
+  currentChatId = id;
+  const chat = chats.find(c => c.id === id);
+  chatContainer.innerHTML = "";
+  chat.messages.forEach(m => addMessage(m.role, m.content));
+}
+
+function createNewChat() {
+  const id = Date.now().toString();
+  const chat = { id, title: "session", messages: [] };
+  chats.unshift(chat);
+  currentChatId = id;
+  saveLocal();
+  renderHistory();
+  chatContainer.innerHTML = "";
+}
+
+function addMessage(role, text) {
+  const div = document.createElement("div");
+  div.innerHTML = role === "user"
+    ? "<span class='neon'>YOU:</span> " + text
+    : "<span class='neon'>AI:</span> " + text;
+  chatContainer.appendChild(div);
+  chatContainer.scrollTop = chatContainer.scrollHeight;
+}
+
+async function sendMessage() {
+  const message = userInput.value.trim();
+  if (!message || !apiKey) return alert("API key required.");
+
+  userInput.value = "";
+
+  const chat = chats.find(c => c.id === currentChatId);
+  chat.messages.push({ role: "user", content: message });
+  addMessage("user", message);
+  saveLocal();
+
+  try {
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + apiKey,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: modelName,
+        messages: chat.messages
+      })
+    });
+
+    const data = await response.json();
+    const reply = data.choices?.[0]?.message?.content || "ERROR";
+
+    chat.messages.push({ role: "assistant", content: reply });
+    addMessage("assistant", reply);
+
+    if (chat.title === "session")
+      chat.title = message.substring(0, 20);
+
+    saveLocal();
+    renderHistory();
+
+  } catch {
+    addMessage("assistant", "CONNECTION FAILED");
+  }
+}
+
+sendBtn.onclick = sendMessage;
+
+userInput.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+newChatBtn.onclick = createNewChat;
+settingsBtn.onclick = () => settingsModal.classList.remove("hidden");
+closeSettings.onclick = () => settingsModal.classList.add("hidden");
+
+saveSettings.onclick = () => {
+  apiKey = apiKeyInput.value.trim();
+  modelName = modelInput.value.trim();
+  localStorage.setItem("apiKey", apiKey);
+  localStorage.setItem("modelName", modelName);
+  settingsModal.classList.add("hidden");
+};
+
+if (chats.length === 0) createNewChat();
+else {
+  renderHistory();
+  loadChat(chats[0].id);
+}
+</script>
+</body>
+  </html>
